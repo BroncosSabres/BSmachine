@@ -181,6 +181,32 @@ function renderMatchOptions() {
     `;
     form.appendChild(block);
   });
+  renderFinalRows();
+}
+
+// Games of this week that were already final when the model last ran aren't
+// in the impact combos any more (mid-week runs drop them, so the combos only
+// cover what's left to play). Show them as read-only results, not picks.
+function renderFinalRows() {
+  const finals = weekGames.filter(g => g.is_finished && matchIndexFor(g) === -1);
+  if (!finals.length) return;
+  const heading = document.createElement('div');
+  heading.className = 'text-xs uppercase tracking-wide text-gray-400 mt-3';
+  heading.textContent = 'Final';
+  form.appendChild(heading);
+  finals.forEach(g => {
+    const row = (team, score, won) => `
+      <div class="flex items-center gap-2 ${won ? 'text-green-400 font-semibold' : 'opacity-50'}">
+        <img src="${nflLogoUrl(team)}" alt="" class="w-4 h-4 object-contain shrink-0" onerror="this.style.display='none'">
+        <span>${team}</span>
+        <span class="ml-auto font-mono text-xs">${score ?? ''}</span>
+      </div>`;
+    const block = document.createElement('div');
+    block.className = 'bg-gray-800 p-2 rounded text-white text-sm border border-gray-600 space-y-1';
+    block.innerHTML = row(g.home_team, g.home_score, g.home_score > g.away_score)
+                    + row(g.away_team, g.away_score, g.away_score > g.home_score);
+    form.appendChild(block);
+  });
 }
 
 function matchIndexFor(g) {

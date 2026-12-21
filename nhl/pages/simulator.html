@@ -32,8 +32,31 @@
 
       <div class="flex flex-col lg:flex-row gap-6 items-start">
 
-        <!-- Team + next-5-games selection -->
         <div class="card w-full lg:w-80 shrink-0">
+          <!-- By team (next 5 games) / next game day (by conference) -->
+          <div id="sim-view-toggle" class="flex items-center bg-gray-900 border border-gray-700 rounded-lg p-0.5 gap-0.5 mb-4">
+            <button id="btn-sim-team" type="button"
+                    class="flex-1 px-3 py-1.5 rounded-md bg-amber-400 text-gray-900 font-bold text-sm transition-all">By Team</button>
+            <button id="btn-sim-day" type="button"
+                    class="flex-1 px-3 py-1.5 rounded-md text-gray-400 font-semibold text-sm transition-all">Next Game Day</button>
+          </div>
+
+          <!-- Next game day: every game involving one conference's teams -->
+          <div id="day-panel" hidden>
+            <div id="day-conf-toggle" class="flex items-center bg-gray-900 border border-gray-700 rounded-lg p-0.5 gap-0.5 mb-3">
+              <button type="button" data-conf="Western"
+                      class="day-conf-btn flex-1 px-3 py-1 rounded-md text-gray-400 font-semibold text-sm transition-all">Western</button>
+              <button type="button" data-conf="Eastern"
+                      class="day-conf-btn flex-1 px-3 py-1 rounded-md text-gray-400 font-semibold text-sm transition-all">Eastern</button>
+            </div>
+            <h2 id="day-heading" class="text-lg font-semibold mb-1 text-gray-100">Next Game Day</h2>
+            <p class="text-xs text-gray-500 mb-3">Pick the winner of each game (overtime and shootout wins count as wins). Games against the other conference appear in both.</p>
+            <div id="day-chance" class="mb-4 text-sm text-gray-400 font-medium"></div>
+            <form id="day-form" class="space-y-2 text-sm"></form>
+          </div>
+
+          <!-- Team + next-5-games selection -->
+          <div id="team-panel">
           <h2 class="text-lg font-semibold mb-3 text-gray-100">Pick a Team</h2>
           <select id="team-select" class="w-full mb-4 bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-sm text-white"></select>
           <h2 id="next-games-heading" class="text-lg font-semibold mb-1 text-gray-100">Next 5 Games</h2>
@@ -62,6 +85,7 @@
             </label>
             <form id="simulation-form" class="space-y-2 text-sm"></form>
           </div>
+          </div>
         </div>
 
         <div class="flex-1 min-w-0 flex flex-col gap-6">
@@ -71,7 +95,7 @@
             <h2 class="text-xl font-semibold mb-4 text-gray-100">Projected Playoff Seeding</h2>
             <div id="focal-spotlight" class="mb-6"></div>
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div>
+              <div id="seeding-wrap-eastern">
                 <h3 class="text-sm font-bold uppercase tracking-widest text-gray-400 mb-2">Eastern Conference</h3>
                 <div class="overflow-x-auto">
                   <table class="data-table data-table--compact" id="seeding-table-eastern">
@@ -89,7 +113,7 @@
                   </table>
                 </div>
               </div>
-              <div>
+              <div id="seeding-wrap-western">
                 <h3 class="text-sm font-bold uppercase tracking-widest text-gray-400 mb-2">Western Conference</h3>
                 <div class="overflow-x-auto">
                   <table class="data-table data-table--compact" id="seeding-table-western">

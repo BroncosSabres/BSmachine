@@ -302,7 +302,19 @@ async function loadRankings() {
   currentRankings = json.rankings || [];
   const weekNumber = json.week_number;
 
-  if (weekBadge && weekNumber != null) weekBadge.textContent = `Week ${weekNumber}`;
+  if (weekBadge && weekNumber != null) {
+    // A provisional snapshot was written part-way through the previous week;
+    // it's replaced by the final one once that week's last game is over.
+    const st = json.snapshot_status;
+    if (st && st.status === 'provisional') {
+      weekBadge.textContent = `Week ${weekNumber} · Provisional (after ${st.games_final} of ${st.games_total} Week ${st.after_week_number} games)`;
+      weekBadge.classList.add('text-amber-300', 'border-amber-500/50');
+      weekBadge.classList.remove('text-gray-500', 'border-gray-700');
+      weekBadge.title = 'Updates as the rest of this week\'s games finish; finalised after the last one.';
+    } else {
+      weekBadge.textContent = `Week ${weekNumber}`;
+    }
+  }
 
   prevRankByTeam = {};
   prevRowByTeam = {};

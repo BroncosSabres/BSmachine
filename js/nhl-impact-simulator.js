@@ -12,6 +12,12 @@
 // Two ways to condition: game by game (default), or "by record" -- a W-L-OTL
 // total over the next 5 in any order, which the backend expands to every
 // matching combo. The default team is the viewer's first NHL My Team.
+//
+// "Next Game Day" view: every result combination of the next game day's games
+// involving one conference's teams (interconference games appear in both),
+// each game a straight home / away win (OT and shootout wins count as wins).
+// Served by /api/nhl/impact_day_meta + /impact_day_projection (backed by
+// nhl.ext_impacts_day_combo); projections cover that conference's 16 clubs.
 
 import { apiUrl } from './api-config.js';
 import { probColor, rankChangeBadge, deltaBadge } from './rankings-shared.js';
@@ -33,6 +39,13 @@ const recordSelect    = document.getElementById('record-select');
 const expectedRecord  = document.getElementById('expected-record');
 const expectedLabel   = document.getElementById('expected-record-label');
 const spotlight       = document.getElementById('focal-spotlight');
+const btnSimTeam      = document.getElementById('btn-sim-team');
+const btnSimDay       = document.getElementById('btn-sim-day');
+const teamPanel       = document.getElementById('team-panel');
+const dayPanel        = document.getElementById('day-panel');
+const dayForm         = document.getElementById('day-form');
+const dayHeading      = document.getElementById('day-heading');
+const dayChanceBox    = document.getElementById('day-chance');
 
 const OUTCOMES = ['W', 'OTL', 'L'];
 
@@ -55,6 +68,9 @@ let metaTeams = [];    // /impact_meta `teams`: [{team, games: [...]}, ...]
 let focalTeam = null;  // currently selected team's meta entry
 let latestTeams = [];  // last /impact_projection response's `teams` array
 let requestSeq = 0;    // drops out-of-order responses when picks change quickly
+let simView = 'team';  // 'team' (one team's next 5) | 'day' (next game day, one conference)
+let dayMeta = null;    // /impact_day_meta response (loaded on first switch to the day view)
+let dayConf = null;    // 'Eastern' | 'Western'
 
 function formatPercent(val) {
   if (val == null || isNaN(parseFloat(val))) return '—';
@@ -91,7 +107,7 @@ function pointsCell(t) {
 }
 
 function isFocal(t) {
-  return !!focalTeam && t.team === focalTeam.team;
+  return simView === 'team' && !!focalTeam && t.team === focalTeam.team;
 }
 
 function teamCell(t) {
@@ -247,7 +263,7 @@ function selectTeam(name) {
   try { localStorage.setItem('nhl_impact_team', focalTeam.team); } catch (e) { /* storage unavailable */ }
   renderGameOptions();
   renderRecordOptions();
-  updateProjection();
+  if (simView === 'team') updateProjection();
 }
 
 // --- Projection fetch --------------------------------------------------------
@@ -433,6 +449,11 @@ function renderSeedingTable(conf, tableId) {
 }
 
 function renderSeeding() {
+  // The day view only projects the selected conference's clubs.
+  ['Eastern', 'Western'].forEach(conf => {
+    const wrap = document.getElementById(`seeding-wrap-${conf.toLowerCase()}`);
+    if (wrap) wrap.hidden = simView === 'day' && conf !== dayConf;
+  });
   renderSeedingTable('Eastern', 'seeding-table-eastern');
   renderSeedingTable('Western', 'seeding-table-western');
 }
@@ -564,6 +585,162 @@ form.addEventListener('click', (e) => {
     input.checked = false;
   });
   updateProjection();
+});
+
+// --- Next game day (by conference) --------------------------------------------
+
+function dayGames() {
+  return dayMeta?.conferences?.[dayConf]?.games || [];
+}
+
+function renderDayGames() {
+  const games = dayGames();
+  document.querySelectorAll('.day-conf-btn').forEach(btn => {
+    const on = btn.dataset.conf === dayConf;
+    btn.classList.toggle('bg-amber-400', on);
+    btn.classList.toggle('text-gray-900', on);
+    btn.classList.toggle('font-bold', on);
+    btn.classList.toggle('text-gray-400', !on);
+  });
+  dayHeading.textContent = dayMeta?.day_date
+    ? `${formatGameDate(dayMeta.day_date)} · ${dayConf}` : 'Next Game Day';
+  dayForm.innerHTML = `
+    <div class="flex flex-wrap gap-2 mb-4">
+      <button id="day-clear-btn" type="button" class="px-3 py-1 text-sm text-white bg-red-500 rounded hover:bg-red-600">Clear All</button>
+      <button id="day-simulate-btn" type="button" class="px-3 py-1 text-sm text-gray-900 font-semibold bg-amber-400 rounded hover:bg-amber-300">Simulate Remaining Games</button>
+    </div>`;
+  if (!games.length) {
+    dayForm.insertAdjacentHTML('beforeend', `<div class="text-gray-400">No ${dayConf} games that day.</div>`);
+    return;
+  }
+  games.forEach((g, i) => {
+    const option = (team, pct) => {
+      const locked = g.finished;
+      const checked = locked && g.winner === team;
+      const cls = locked
+        ? (checked ? 'text-green-400 font-semibold' : 'opacity-30')
+        : 'cursor-pointer';
+      return `
+        <label class="flex items-center gap-2 ${cls}">
+          <input type="radio" name="day-${i}" value="${team}" class="accent-amber-400 w-3 h-3 shrink-0" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''}>
+          <img src="${nhlLogoUrl(team)}" alt="" class="w-4 h-4 object-contain shrink-0" onerror="this.style.display='none'">
+          <span class="truncate">${team}</span>
+          ${!locked && pct != null ? `<span class="ml-auto text-xs text-gray-400 font-mono">${pct.toFixed(1)}%</span>` : ''}
+        </label>`;
+    };
+    const block = document.createElement('div');
+    block.className = 'bg-gray-700 p-2 rounded text-white text-sm border border-gray-500 space-y-1';
+    block.innerHTML = `
+      ${option(g.away, g.away_pct)}
+      <div class="text-xs text-gray-400 pl-5">@${g.finished ? ` <span class="text-green-400 uppercase tracking-wider text-[0.65rem]">Final${g.decided_by && g.decided_by !== 'regulation' ? (g.decided_by === 'shootout' ? ' / SO' : ' / OT') : ''}</span>` : ''}</div>
+      ${option(g.home, g.home_pct)}`;
+    dayForm.appendChild(block);
+  });
+}
+
+function getDayPicks() {
+  return dayGames().map((g, i) => {
+    if (g.finished) return g.winner;
+    const selected = dayForm.querySelector(`input[name='day-${i}']:checked`);
+    return selected ? selected.value : null;
+  });
+}
+
+async function updateDayProjection() {
+  const seq = ++requestSeq;
+  const picks = getDayPicks();
+  const query = `conf=${encodeURIComponent(dayConf)}&picks=${encodeURIComponent(JSON.stringify(picks))}`;
+  const res = await fetch(apiUrl('nhl', `impact_day_projection?${query}`));
+  if (!res.ok || seq !== requestSeq) return;
+  const json = await res.json();
+  if (seq !== requestSeq) return;
+  latestTeams = json.teams || [];
+  dayChanceBox.textContent = (json.has_selections && json.matched_sims != null && json.total_sims != null)
+    ? `Combination of results occurred in ${json.matched_sims.toLocaleString()} out of ${json.total_sims.toLocaleString()} simulations (${json.chance_of_selection}%)`
+    : '';
+  spotlight.innerHTML = '';
+  renderSeeding();
+  renderStandings();
+}
+
+function selectDayConf(conf) {
+  dayConf = conf;
+  try { localStorage.setItem('nhl_impact_day_conf', conf); } catch (e) { /* storage unavailable */ }
+  renderDayGames();
+  updateDayProjection();
+}
+
+// The conference of the viewer's first NHL My Team (or the focal team), else
+// the last one picked here, else Western.
+function defaultDayConf() {
+  const mine = (getMyTeams().teams.nhl || [])
+    .map(name => metaTeams.find(t => teamKey('nhl', t.team) === teamKey('nhl', name)))
+    .find(Boolean);
+  if (mine?.conference) return mine.conference;
+  try {
+    const saved = localStorage.getItem('nhl_impact_day_conf');
+    if (saved === 'Eastern' || saved === 'Western') return saved;
+  } catch (e) { /* storage unavailable */ }
+  return focalTeam?.conference || 'Western';
+}
+
+async function setSimView(newView) {
+  simView = newView;
+  [[btnSimTeam, 'team'], [btnSimDay, 'day']].forEach(([btn, v]) => {
+    const on = v === simView;
+    btn.classList.toggle('bg-amber-400', on);
+    btn.classList.toggle('text-gray-900', on);
+    btn.classList.toggle('font-bold', on);
+    btn.classList.toggle('text-gray-400', !on);
+  });
+  teamPanel.hidden = simView !== 'team';
+  dayPanel.hidden = simView !== 'day';
+  if (simView === 'team') {
+    if (focalTeam) updateProjection();
+    return;
+  }
+  if (!dayMeta) {
+    const res = await fetch(apiUrl('nhl', 'impact_day_meta'));
+    if (!res.ok) {
+      dayForm.innerHTML = '';
+      dayChanceBox.textContent = 'Next game day simulation data is not available yet.';
+      return;
+    }
+    dayMeta = await res.json();
+  }
+  selectDayConf(dayConf || defaultDayConf());
+}
+
+btnSimTeam.addEventListener('click', () => setSimView('team'));
+btnSimDay.addEventListener('click', () => setSimView('day'));
+document.querySelectorAll('.day-conf-btn').forEach(btn => {
+  btn.addEventListener('click', () => { if (dayMeta) selectDayConf(btn.dataset.conf); });
+});
+dayForm.addEventListener('change', () => updateDayProjection());
+dayForm.addEventListener('click', async (e) => {
+  if (e.target.id === 'day-clear-btn') {
+    dayForm.querySelectorAll("input[type='radio']:not(:disabled)").forEach(input => { input.checked = false; });
+    updateDayProjection();
+    return;
+  }
+  if (e.target.id !== 'day-simulate-btn') return;
+  // The backend draws one simulated combo consistent with the current picks,
+  // so the filled-in results are a set that actually occurred together.
+  e.target.disabled = true;
+  try {
+    const picks = getDayPicks();
+    const res = await fetch(apiUrl('nhl', `impact_day_sample?conf=${encodeURIComponent(dayConf)}&picks=${encodeURIComponent(JSON.stringify(picks))}`));
+    if (!res.ok) return;
+    const json = await res.json();
+    (json.picks || []).forEach((winner, i) => {
+      if (picks[i] || !winner) return;
+      const radio = [...dayForm.querySelectorAll(`input[name='day-${i}']`)].find(r => r.value === winner);
+      if (radio) radio.checked = true;
+    });
+    updateDayProjection();
+  } finally {
+    e.target.disabled = false;
+  }
 });
 
 // --- Bootstrap ---------------------------------------------------------------
