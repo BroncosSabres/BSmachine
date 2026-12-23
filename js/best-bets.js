@@ -13,7 +13,7 @@
 // apply to the ROI numbers too (its ⚡ line: the outlier bets the Filters' per-market
 // outlier rules add, from the same settled selections). NFL / NHL
 // scorers open the player's stats window (player-stats-modal.js) and show his
-// team and how often he has scored (last 10 / last season / career, from the
+// team and how often he has scored (last 10 / this season / last season / career, from the
 // Multi Builder's game_player_logs) against the chance the bookie odds imply.
 // The game links to that game's Multi Builder. The Stake column comes from
 // the settled selections in /api/best_bets/analysis like each bet (its market,
@@ -25,8 +25,8 @@
 // bets are judged by default at their average price while they showed value
 // (at the price basis chosen: the best bookie's by default), and pass the
 // same filters as the upcoming ones. The Recent view (/api/best_bets/recent)
-// is the same bets once settled, from games today / in the last 3 days / in
-// the last week: what each returned, and the ROI against what the model
+// is the same bets once settled, from games today / yesterday / in the last
+// 3 days / week / 30 days: what each returned, and the ROI against what the model
 // expected at kickoff. The Multi Generator view (best-bets-multi.js) builds
 // insurance multis at one bookie from every selection priced
 // (/api/best_bets/pool). The Filters modal's "Most profitable"
@@ -479,7 +479,7 @@ const canOpen = r => hasStats(r) || !!r.books?.length;
 
 // --- scorer history -----------------------------------------------------------
 // One /api/<sport>/game_player_logs per game on show, fetched as its rows
-// first appear: {players: {id: {stat: {l10|prev|car: [[value, games], ...]}}},
+// first appear: {players: {id: {stat: {l10|cur|prev|car: [[value, games], ...]}}},
 // sides: {id: 'home'|'away'}, prev_season}.
 const LOG_STAT = { nfl: 'td', nhl: 'goal' };
 // Over / under player markets: the log stat each is settled on
@@ -542,8 +542,9 @@ const histHit = (h, line) => h.reduce((s, [v, n]) => s + (v >= line ? n : 0), 0)
 const hitRate = (h, r) => !isProp(r) ? histHit(h, r.line || 1)
   : h.reduce((s, [v, n]) => s + ((r.side === 'under' ? v < r.line : v > r.line) ? n : 0), 0) / histGames(h);
 
-// How often he has hit this selection over his last 10 games, last season and
-// his career: green above the chance the bookie odds imply, red below.
+// How often he has hit this selection over his last 10 games, this season,
+// last season and his career: green above the chance the bookie odds imply,
+// red below.
 function historyHtml(r) {
   if (!hasStats(r)) return '';
   const data = logs.get(logsKey(r));
@@ -551,9 +552,13 @@ function historyHtml(r) {
   const hist = data?.players?.[r.player_id]?.[isProp(r) ? PROP_LOG_STAT[r.market_kind] : LOG_STAT[r.sport]];
   if (!hist) return '';
   const implied = Math.round(100 / r.back);
-  const prev = r.sport === 'nhl' ? `${String(data.prev_season).slice(2)}-${String(data.prev_season + 1).slice(2)}` : String(data.prev_season);
+  // NHL seasons span two years ("25-26"), NFL's are named by the start year
+  const season = y => r.sport === 'nhl' ? `${String(y).slice(2)}-${String(y + 1).slice(2)}` : String(y);
+  const cur = season(data.prev_season + 1), prev = season(data.prev_season);
   const wins = [
     ['l10', g => `L${Math.min(g, 10)}`, 'Last games played (up to 10)'],
+    // Older backends don't send cur: leave it out rather than show a blank
+    ...(hist.cur ? [['cur', () => cur, `${cur} season so far, playoffs included`]] : []),
     ['prev', () => prev, `${prev} season, playoffs included`],
     ['car', () => 'Career', 'Every game of his career, playoffs included'],
   ];
@@ -1462,13 +1467,34 @@ function liveBooks(r) {
 const LIVE_ALL_KEY = 'bsm_bb_live_all';
 let liveShowAll = (() => { try { return sessionStorage.getItem(LIVE_ALL_KEY) === '1'; } catch { return false; } })();
 
+// Each source row's candidate (liveBetAt and its listing), kept while what
+// they're worked out from is unchanged - Filters, the Odds at choice, the
+// calibration and the outlier fits: replaying Recent's 30 days of price
+// histories through the filters takes ~0.4 s, and the page redraws far more
+// often than those change (a Live poll brings new rows, so new entries)
+const candMemo = new WeakMap();   // /live, /recent or archive row -> { sig, cand }
+const objIds = new WeakMap();
+let objSeq = 0;
+const objId = o => (o && typeof o === 'object' ? objIds.get(o) ?? (objIds.set(o, ++objSeq), objSeq) : String(o));
+const candSig = () => `${JSON.stringify(prefs)}|${basis()}|${objId(calib)}|${objId(fits)}`;
+function candidateOf(p, sig) {
+  const kept = candMemo.get(p);
+  if (kept && kept.sig === sig) return kept.cand;
+  const r = liveBetAt(p);
+  const listing = liveListing(r);
+  const cand = { ...r, listing, listed: listing ? listing.ever : passesFilters(r) };
+  candMemo.set(p, { sig, cand });
+  return cand;
+}
+
 // The tracked picks (/live or /recent rows) that pass the sport / My Teams
 // filters, each with whether it was listed under the market filters before
 // kickoff (a pick with no history: whether it passes them at the Odds at stage)
-const trackedCandidates = data => data ? data.rows.map(liveBetAt).filter(passes).map(r => {
-  const listing = liveListing(r);
-  return { ...r, listing, listed: listing ? listing.ever : passesFilters(r) };
-}) : [];
+function trackedCandidates(data) {
+  if (!data) return [];
+  const sig = candSig();
+  return data.rows.filter(passes).map(p => candidateOf(p, sig));
+}
 const liveCandidates = () => trackedCandidates(liveData);
 
 // One bet per game market or player stat, as the analysis counts them
@@ -1765,6 +1791,9 @@ setInterval(() => { const el = $('live-updated'); if (el) el.textContent = `Upda
 // liveBetAt's "expected return from here" is what each one returned. Judged
 // as Live judges them (listed under the filters before kickoff, the price at
 // Odds at). Loaded when the view opens, again every RECENT_MS while it is up.
+// The days before (to 30) come from /api/best_bets/recent_archive, fetched
+// in the background once Recent is in (below), and are shown as each
+// market's totals.
 
 const RECENT_MS = 120_000;
 let recentData = null;     // /api/best_bets/recent (null until loaded)
@@ -1773,12 +1802,18 @@ let recentLoadedAt = 0;
 let recentTimer = 0;
 let recentShown = [];      // the rows on show, in order (data-row indexes it)
 
-// Each period runs from local midnight `days - 1` days ago, by when the game started
+// Each period runs from local midnight `days - 1` days ago, by when the game
+// started, to now, less its last `skip` days (Yesterday: all but today).
+// /recent covers a week (8 days, for time zones); archive: the period needs
+// the archive's older days too, and shows each market's totals, not the bets.
 const RECENT_PERIODS = [
   { key: 'today', label: 'Today', days: 1 },
+  { key: '1d', label: 'Yesterday', days: 2, skip: 1 },
   { key: '3d', label: 'Last 3 days', days: 3 },
   { key: '7d', label: 'Last week', days: 7 },
+  { key: '30d', label: 'Last 30 days', days: 30, archive: true },
 ];
+const RECENT_DAYS = Math.max(...RECENT_PERIODS.map(p => p.days));
 const RECENT_SORTS = ['time', 'best', 'edge', 'result', 'return'];
 const RECENT_SORT_LABELS = { ...SORT_LABELS, time: 'newest first', result: 'result', return: 'return' };
 // The period and sort chosen, kept in this browser
@@ -1799,21 +1834,95 @@ function periodStart(days) {
   d.setDate(d.getDate() - (days - 1));
   return d.getTime();
 }
-const inPeriod = (r, days) => Date.parse(r.kickoff) >= periodStart(days);
+// Whether a row's game started in period p (a period, or a number of days up
+// to now), as a test with the bounds worked out once: it runs over 30 days' rows
+function inPeriodOf(p) {
+  const { days, skip = 0 } = typeof p === 'number' ? { days: p } : p;
+  const lo = periodStart(days), hi = skip ? periodStart(skip) : Infinity;
+  return r => { const t = Date.parse(r.kickoff); return t >= lo && t < hi; };
+}
+const inPeriod = (r, p) => inPeriodOf(p)(r);
 const periodOf = key => RECENT_PERIODS.find(p => p.key === key) || RECENT_PERIODS[0];
+// An archive period's numbers wait for the archive (until then they would be
+// a week's)
+const periodReady = p => !p.archive || !!archiveData;
 
-const recentCandidates = () => trackedCandidates(recentData);
+// --- Recent's older days --------------------------------------------------------
+// /api/best_bets/recent_archive: the settled picks from games 31 to 7 days ago
+// (UTC midnights), columnar, without what only a bet's own row shows. It
+// changes about once a day, so it is asked for at most every ARCHIVE_MS, and
+// the browser's copy comes back with a 304; an unchanged ETag isn't parsed
+// again (~15 MB of JSON). Where it overlaps /recent, /recent's row is kept.
+const ARCHIVE_MS = 60 * 60_000;
+const ARCHIVE_GAME = Object.freeze({ state: 'final', label: 'Final', home: null, away: null, live: false });
+let archiveData = null;      // { rows } decoded (null until in)
+let archiveTag = null;
+let archiveFailed = false;
+let archiveAskedAt = 0;
+let archiveLoading = false;
 
-// The settled rows in the view's tab under the filters, over the last week
+function decodeArchive({ fields, rows }) {
+  return { rows: rows.map(a => {
+    const r = { game: ARCHIVE_GAME };
+    for (let i = 0; i < fields.length; i++) r[fields[i]] = a[i];
+    return r;
+  }) };
+}
+
+async function loadArchive() {
+  if (archiveLoading) return;
+  archiveLoading = true;
+  archiveAskedAt = Date.now();
+  try {
+    const session = await getSession();
+    if (!session) return;   // Recent's own load shows the sign-in card
+    const res = await fetch(`${BACKEND}/best_bets/recent_archive`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const tag = res.headers.get('ETag');
+    if (archiveData && tag && tag === archiveTag) {
+      res.body?.cancel();
+    } else {
+      archiveData = decodeArchive(await res.json());
+      archiveTag = tag;
+      mergedRecent = null;
+    }
+    archiveFailed = false;
+  } catch {
+    archiveFailed = true;
+    archiveAskedAt = 0;      // asked again with Recent's next load
+  } finally {
+    archiveLoading = false;
+  }
+  if (view === 'recent') renderRecent();
+}
+
+// /recent's rows, then the archive's that /recent doesn't have (kept while
+// neither changes: the candidates' cache goes by row)
+let mergedRecent = null;
+const pickKey = r => `${r.market_id}|${r.selection_id}|${r.line ?? ''}`;
+function recentAllData() {
+  if (!recentData || !archiveData) return recentData;
+  if (mergedRecent?.hot !== recentData || mergedRecent?.old !== archiveData) {
+    const hot = new Set(recentData.rows.map(pickKey));
+    mergedRecent = { hot: recentData, old: archiveData,
+                     data: { rows: [...recentData.rows, ...archiveData.rows.filter(r => !hot.has(pickKey(r)))] } };
+  }
+  return mergedRecent.data;
+}
+
+const recentCandidates = () => trackedCandidates(recentAllData());
+
+// The settled rows in the view's tab under the filters, over the longest period
 function recentInTab() {
   const kinds = TABS.find(t => t.key === tab).kinds;
-  return trackedAll(recentCandidates()).filter(r => kinds.includes(r.market_kind) && inPeriod(r, 7));
+  const within = inPeriodOf(RECENT_DAYS);
+  return trackedAll(recentCandidates()).filter(r => kinds.includes(r.market_kind) && within(r));
 }
 
 // The rows of the period chosen, sorted
-function recentRows() {
-  const { days } = periodOf(recentPrefs.period);
-  const rows = recentInTab().filter(r => inPeriod(r, days));
+function recentRows(inTab = recentInTab()) {
+  const p = periodOf(recentPrefs.period);
+  const rows = inTab.filter(inPeriodOf(p));
   const by = {
     time: (a, b) => byTime(b, a) || gameKey(a).localeCompare(gameKey(b)) || b.avgEdge - a.avgEdge,
     best: (a, b) => desc(a.bestEdge, b.bestEdge) || b.avgEdge - a.avgEdge,
@@ -1858,27 +1967,34 @@ function pastDayLabel(key) {
   return date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
 }
 
-// One period's tile: the ROI it returned, what the model expected, the bets
+// One period's tile: the ROI it returned, what the model expected, the bets.
+// st null: an archive period whose older days aren't in (yet)
 function periodTile(p, st) {
   const on = p.key === recentPrefs.period;
+  const frame = `min-w-0 text-left rounded-lg border p-2.5 transition-colors ${on ? 'border-amber-400 bg-amber-400/5' : 'border-gray-700 bg-gray-900/60 hover:border-gray-500'}`;
+  const head = `<div class="text-[10px] uppercase tracking-wider font-semibold ${on ? 'text-amber-400' : 'text-gray-500'}">${p.label}</div>`;
+  if (!st) {
+    return `<button type="button" data-period="${p.key}" aria-pressed="${on}" class="${frame}"
+        title="${archiveFailed ? `${p.label}: the older days couldn't be loaded. Trying again shortly.` : `${p.label}: loading the older days`}">${head}
+        ${archiveFailed ? '<div class="text-xl font-bold text-gray-600">–</div><div class="text-[11px] text-gray-500 leading-snug">couldn\'t load</div>'
+          : '<span class="bsm-skeleton h-6 w-16 block mt-1"></span><span class="bsm-skeleton h-3 w-20 block mt-1.5"></span>'}</button>`;
+  }
   const title = st.n ? `${p.label}: ${st.n} settled bet${st.n === 1 ? '' : 's'}, ${wonCount(st.wins)} won. `
     + `Returned ${signedPct(st.actual / st.n)} (${units(st.actual)}); the model expected ${signedPct(st.expected / st.n)} (${units(st.expected)}) at kickoff.`
     : `${p.label}: no settled bets at these filters`;
-  return `<button type="button" data-period="${p.key}" aria-pressed="${on}" title="${esc(title)}"
-      class="min-w-0 text-left rounded-lg border p-2.5 transition-colors ${on ? 'border-amber-400 bg-amber-400/5' : 'border-gray-700 bg-gray-900/60 hover:border-gray-500'}">
-      <div class="text-[10px] uppercase tracking-wider font-semibold ${on ? 'text-amber-400' : 'text-gray-500'}">${p.label}</div>
+  return `<button type="button" data-period="${p.key}" aria-pressed="${on}" title="${esc(title)}" class="${frame}">
+      ${head}
       <div class="text-xl font-bold tabular-nums ${st.n ? signCls(st.actual) : 'text-gray-600'}">${st.n ? signedPct(st.actual / st.n) : '–'}</div>
       <div class="text-[11px] tabular-nums text-gray-400 leading-snug">${st.n ? `expected <span class="${signCls(st.expected)}">${signedPct(st.expected / st.n)}</span>` : 'no bets'}</div>
       <div class="text-[11px] tabular-nums text-gray-500 leading-snug">${st.n ? `${st.n} bet${st.n === 1 ? '' : 's'} · <span class="${signCls(st.actual)}">${units(st.actual)}</span>` : '&nbsp;'}</div>
     </button>`;
 }
 
-function renderRecentSummary() {
-  const inTab = recentInTab();
+function renderRecentSummary(inTab, rows) {
   const p = periodOf(recentPrefs.period);
-  const st = recentStats(inTab.filter(r => inPeriod(r, p.days)));
-  const tiles = RECENT_PERIODS.map(q => periodTile(q, recentStats(inTab.filter(r => inPeriod(r, q.days))))).join('');
-  const has = sts => inTab.filter(r => inPeriod(r, p.days) && sts.includes(r.live.status)).length;
+  const st = recentStats(periodReady(p) ? rows : []);
+  const tiles = RECENT_PERIODS.map(q => periodTile(q, periodReady(q) ? recentStats(inTab.filter(inPeriodOf(q))) : null)).join('');
+  const has = sts => rows.filter(r => sts.includes(r.live.status)).length;
   const tally = [
     [has(['won', 'half_won']), 'won', 'text-green-400'], [has(['lost', 'half_lost']), 'lost', 'text-red-400'],
     [has(['push']), 'push', 'text-gray-300'], [st.voids, 'void', 'text-gray-400'],
@@ -1890,7 +2006,7 @@ function renderRecentSummary() {
   const kinds = TABS.find(t => t.key === tab).kinds;
   const playing = p.key === 'today' && liveData ? liveAll().filter(r => kinds.includes(r.market_kind) && inPeriod(r, 1)).length : 0;
   $('recent-summary').innerHTML = `
-    <div class="grid grid-cols-3 gap-2">${tiles}</div>
+    <div class="grid grid-cols-3 sm:grid-cols-5 gap-2">${tiles}</div>
     ${st.n ? `<div class="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[11px] text-gray-500 tabular-nums">
       <div title="Profit in units (1 unit a bet) against what the model expected at kickoff, ± one standard deviation of how it could land">
         Got <span class="font-semibold ${signCls(st.actual)}">${units(st.actual)}</span>, expected
@@ -1929,24 +2045,85 @@ function dayHeadRow(key, rows) {
     <span class="text-gray-500">(${units(st.actual)}, expected ${signedPct(st.expected / st.n)})</span>` : ''}</td></tr>`;
 }
 
+// Last 30 days: each market's totals, most bets first - too many bets to
+// list, and the totals are what tells how each market's filters are doing.
+// ± SD: how far the profit is from the model's expectation, in its spread.
+function recentMarketsHtml(rows) {
+  const by = new Map();
+  for (const r of rows) {
+    const k = marketOf(r);
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(r);
+  }
+  const lines = [...by].map(([k, rs]) => ({ k, st: recentStats(rs) })).filter(x => x.st.n)
+    .sort((a, b) => b.st.n - a.st.n || marketTitle(a.k).localeCompare(marketTitle(b.k)));
+  if (!lines.length) return '<p class="px-2 py-8 text-center text-sm text-gray-500">No settled bets in the last 30 days match these filters.</p>';
+  const th = (label, title, cls = 'text-right') => `<th class="px-2 py-2 ${cls} font-semibold"${title ? ` title="${esc(title)}"` : ''}>${label}</th>`;
+  const zText = st => {
+    const z = st.sd > 0 ? (st.actual - st.expected) / st.sd : null;
+    return z == null ? '–' : `${z >= 0 ? '+' : '−'}${Math.abs(z).toFixed(1)}`;
+  };
+  return `<table class="w-full text-sm">
+    <thead><tr class="text-xs text-gray-500 uppercase tracking-wider">
+      ${th('Market', '', 'text-left')}${th('Bets', 'Settled bets, voids left out')}${th('Won', 'A half-win counts as half')}
+      ${th('ROI', 'What they returned per unit staked, at the odds chosen (Odds at), after commission')}
+      ${th('Expected', "The model's edge at kickoff at the same odds: the ROI it expected", 'hidden sm:table-cell text-right')}
+      ${th('Profit', 'Units, 1 a bet', 'hidden sm:table-cell text-right')}
+      ${th('SD', "How far the profit is from the model's expectation, in standard deviations of how it could land: within ±1 is ordinary luck, past ±2 unusual")}
+    </tr></thead>
+    <tbody>${lines.map(({ k, st }) => `
+      <tr class="border-t border-gray-700/60 tabular-nums">
+        <td class="px-2 py-2 text-gray-100 font-semibold">${esc(marketTitle(k))}</td>
+        <td class="px-2 py-2 text-right text-gray-300">${st.n}</td>
+        <td class="px-2 py-2 text-right text-gray-300">${wonCount(st.wins)}</td>
+        <td class="px-2 py-2 text-right font-bold ${signCls(st.actual)}">${signedPct(st.actual / st.n)}</td>
+        <td class="hidden sm:table-cell px-2 py-2 text-right ${signCls(st.expected)}">${signedPct(st.expected / st.n)}</td>
+        <td class="hidden sm:table-cell px-2 py-2 text-right ${signCls(st.actual)}">${units(st.actual)}</td>
+        <td class="px-2 py-2 text-right text-gray-400">${zText(st)}</td>
+      </tr>`).join('')}</tbody>
+  </table>`;
+}
+
 function renderRecent() {
   const body = $('recent-body');
-  const rows = recentRows();
-  recentShown = rows;
-  renderUnlisted($('recent-unlisted'), recentCandidates().filter(r => inPeriod(r, periodOf(recentPrefs.period).days)), 'settled in this period');
+  const p = periodOf(recentPrefs.period);
+  // Worked out once a draw: the candidates are cached, but onePerProp and the
+  // period filters still run over every row
+  const inTab = recentData ? recentInTab() : [];
+  const rows = recentRows(inTab);
+  const markets = !!p.archive;
+  recentShown = markets ? [] : rows;
+  $('recent-markets').classList.toggle('hidden', !markets);
+  $('recent-list').classList.toggle('hidden', markets);
+  $('recent-sort-wrap').classList.toggle('hidden', markets);
+  renderUnlisted($('recent-unlisted'), periodReady(p) ? recentCandidates().filter(inPeriodOf(p)) : [], 'settled in this period');
   let summary = '';
   if (!recentData) {
     $('recent-summary').innerHTML = '';
+    $('recent-markets').innerHTML = '';
     body.innerHTML = recentFailed
       ? '<tr><td colspan="6" class="px-2 py-8 text-center text-sm text-gray-500">Could not load the settled bets. Trying again shortly.</td></tr>'
       : Array.from({ length: 4 }, () => '<tr><td colspan="6" class="px-2 py-2"><span class="bsm-skeleton h-8 w-full block"></span></td></tr>').join('');
+  } else if (markets) {
+    renderRecentSummary(inTab, rows);
+    if (!periodReady(p)) {
+      $('recent-markets').innerHTML = archiveFailed
+        ? '<p class="px-2 py-8 text-center text-sm text-gray-500">Could not load the older days. Trying again shortly.</p>'
+        : Array.from({ length: 4 }, () => '<span class="bsm-skeleton h-8 w-full block mb-2"></span>').join('');
+    } else {
+      $('recent-markets').innerHTML = recentMarketsHtml(rows);
+      const st = recentStats(rows);
+      summary = `${st.n} bet${st.n === 1 ? '' : 's'} settled over the last 30 days · each market's totals, most bets first`;
+    }
   } else {
-    renderRecentSummary();
+    renderRecentSummary(inTab, rows);
     if (!rows.length) {
       body.innerHTML = `<tr><td colspan="6" class="px-2 py-8 text-center text-sm text-gray-500">${
-        !recentData.rows.length ? 'Nothing settled in the last week.' : `No settled bets ${recentPrefs.period === 'today' ? 'today' : 'in this period'} match these filters.`}</td></tr>`;
+        !recentData.rows.length ? 'Nothing settled in the last week.' : `No settled bets ${{ today: 'today', '1d': 'yesterday' }[recentPrefs.period] || 'in this period'} match these filters.`}</td></tr>`;
     } else {
-      loadLogs(rows);
+      // Logs (a player's team, here) for the last week's games only: a request
+      // a game, and 30 days is hundreds of them. Older rows go without a team
+      loadLogs(rows.filter(inPeriodOf(7)));
       const days = recentPrefs.sort === 'time' ? [...new Set(rows.map(r => dayOf(r.kickoff)))] : [];
       body.innerHTML = days.length > 1
         ? days.map(k => dayHeadRow(k, rows.filter(r => dayOf(r.kickoff) === k))
@@ -1957,12 +2134,13 @@ function renderRecent() {
   }
   $('status').textContent = summary;
   $('method-note').textContent = 'The bets Live showed, once settled: every tracked bet the list showed under your filters at some check '
-    + 'before kickoff (Show them for the others), from games that started today, in the last 3 days or in the last week (from midnight, '
+    + 'before kickoff (Show them for the others), from games that started today, yesterday, or in the last 3 days, week or 30 days (from midnight, '
     + 'your time). 1 unit each at the odds chosen in Odds at (Avg, the default: the average price while the bet showed value before kickoff, '
     + 'weighted by time), at the price chosen in Filters (the best bookie\'s by default), after commission. Return: what the bet returned; '
     + 'expected: the model\'s edge at kickoff at the same odds, as Live\'s "At kickoff". Voided bets are left out of the ROI. A half-win counts '
     + 'as half. Settled from our own results data; a few bets a week can be settled again later (NFL snap counts), and move with it. '
-    + 'Small samples swing a lot: ± is the spread the model expected.';
+    + 'Small samples swing a lot: ± is the spread the model expected. Last 30 days shows each market\'s totals rather than the bets; '
+    + 'its older days load after the rest and are updated about once a day.';
 }
 
 function scheduleRecent() {
@@ -1978,6 +2156,8 @@ async function loadRecent(pre) {
     recentData = data;
     recentFailed = false;
     recentLoadedAt = Date.now();
+    // The older days, in the background (asked at most every ARCHIVE_MS)
+    if (Date.now() - archiveAskedAt > ARCHIVE_MS) loadArchive();
   } catch {
     recentFailed = true;
   }
@@ -2432,7 +2612,7 @@ function renderChrome() {
   $('sort-wrap').classList.toggle('hidden', !upcoming);
   $('live-sort-wrap').classList.toggle('hidden', !isLive);
   $('live-final-wrap').classList.toggle('hidden', !isLive);
-  $('recent-sort-wrap').classList.toggle('hidden', !isRecent);
+  $('recent-sort-wrap').classList.toggle('hidden', !isRecent || !!periodOf(recentPrefs.period).archive);   // no order for totals
   $('my-teams-wrap').classList.toggle('hidden', !hasAnyTeams() || isMulti);
   renderHeads();
   if (!isMulti) renderSportPills();   // its sports are the generator's own: the page's choice is kept

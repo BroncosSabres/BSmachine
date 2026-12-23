@@ -20,7 +20,7 @@
 // nhl.ext_impacts_day_combo); projections cover that conference's 16 clubs.
 
 import { apiUrl } from './api-config.js';
-import { probColor, rankChangeBadge, deltaBadge } from './rankings-shared.js';
+import { probColor, rankChangeBadge, deltaBadge, clinchMarker, clinchLegend } from './rankings-shared.js';
 import { nhlLogoUrl } from './nhl-logos.js';
 import { getMyTeams, loadMyTeams, teamKey } from './my-teams.js';
 
@@ -116,7 +116,7 @@ function teamCell(t) {
     <td>
       <div class="flex items-center gap-2">
         <img src="${nhlLogoUrl(t.team)}" alt="${t.team}" class="w-6 h-6 object-contain shrink-0" onerror="this.style.display='none'">
-        <span class="${highlight}">${t.team}</span>
+        <span class="${highlight}">${t.team}</span>${clinchMarker(t.adjusted?.clinch_flags, 'nhl')}
       </div>
     </td>`;
 }
@@ -512,7 +512,7 @@ function groupTableHtml(teamsInGroup) {
 
 function renderStandings() {
   if (view === 'league') {
-    groupsContainer.innerHTML = groupTableHtml(latestTeams);
+    groupsContainer.innerHTML = groupTableHtml(latestTeams) + clinchLegend('nhl');
     return;
   }
   const groups = {};
@@ -525,7 +525,7 @@ function renderStandings() {
       <h3 class="text-sm font-bold uppercase tracking-widest text-gray-400 mb-2">${key}</h3>
       ${groupTableHtml(groups[key])}
     </div>
-  `).join('');
+  `).join('') + clinchLegend('nhl');
 }
 
 function setView(newView) {

@@ -48,3 +48,52 @@ export function deltaBadge(delta, { invert = false, suffix = '%', digits = 1, th
   const color = good ? '#4ade80' : '#f87171';
   return `<span style="color:${color};font-size:0.75rem;margin-left:4px;font-weight:600">${sign}${delta.toFixed(digits)}${suffix}</span>`;
 }
+
+// --- Clinch / elimination markers ---------------------------------------------
+// clinch_flags (from the model, via the API) is sim-exact: two bits per
+// status, 1 << b = every simulation reached it, 1 << (b + 1) = none did;
+// b = 0 playoffs, 2 division title, 4 conference #1 seed (NFL: the bye),
+// 6 #1 overall draft pick (NFL). With picks on the impact simulators the
+// backend combines the matching combos with bit_and, so a marker there means
+// "clinched whatever happens in the rest of the picked scenario".
+const CLINCH_MARKS = {
+  nfl: [
+    ['*', f => f & 16, 'Clinched the #1 seed (first-round bye)'],
+    ['z', f => f & 4, 'Clinched the division'],
+    ['y', f => (f & 1) && (f & 8), 'Clinched a wild card'],
+    ['x', f => f & 1, 'Clinched a playoff berth'],
+    ['e', f => f & 2, 'Eliminated from playoff contention'],
+  ],
+  nhl: [
+    ['z', f => f & 16, 'Clinched the conference (#1 seed)'],
+    ['y', f => f & 4, 'Clinched the division'],
+    ['x', f => f & 1, 'Clinched a playoff berth'],
+    ['e', f => f & 2, 'Eliminated from playoff contention'],
+  ],
+};
+
+const SIM_NOTE = ' (in every simulation)';
+
+// Inline marker(s) to put after a team name; '' when nothing is decided or
+// the flags are unknown (data written before clinch flags existed).
+export function clinchMarker(flags, sport) {
+  if (flags == null) return '';
+  const mark = CLINCH_MARKS[sport].find(([, test]) => test(flags));
+  let html = '';
+  if (mark) {
+    const [label, , title] = mark;
+    const cls = label === 'e' ? 'text-gray-400 bg-gray-700' : 'text-green-300 bg-green-700/40';
+    html += `<span class="ml-1 px-1 rounded text-[0.65rem] font-bold font-mono ${cls}" title="${title}${SIM_NOTE}">${label}</span>`;
+  }
+  if (sport === 'nfl' && (flags & 64)) {
+    html += `<span class="ml-1 px-1 rounded text-[0.65rem] font-semibold text-amber-300 bg-amber-700/30" title="Clinched the #1 overall draft pick${SIM_NOTE}">#1 pick</span>`;
+  }
+  return html;
+}
+
+// One-line key for the markers, e.g. under a standings table.
+export function clinchLegend(sport) {
+  const items = CLINCH_MARKS[sport].map(([label, , title]) => `<b class="font-mono">${label}</b> ${title.toLowerCase()}`);
+  if (sport === 'nfl') items.push('<b>#1 pick</b> clinched the #1 overall draft pick');
+  return `<p class="text-xs text-gray-500 mt-3">${items.join(' &middot; ')} &mdash; based on every one of the season simulations.</p>`;
+}

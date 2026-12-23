@@ -16,7 +16,7 @@
 //     The default team is the viewer's first NFL My Team.
 
 import { apiUrl } from './api-config.js';
-import { probColor, rankChangeBadge, deltaBadge } from './rankings-shared.js';
+import { probColor, rankChangeBadge, deltaBadge, clinchMarker, clinchLegend } from './rankings-shared.js';
 import { nflLogoUrl } from './nfl-logos.js';
 import { teamSlug } from './utils.js';
 import { rankNflTeams, seedNflConference } from './nfl-seeding.js';
@@ -135,7 +135,7 @@ function teamCell(t) {
     <td>
       <div class="flex items-center gap-2">
         <img src="${nflLogoUrl(t.team)}" alt="${t.team}" class="w-6 h-6 object-contain shrink-0" onerror="this.style.display='none'">
-        <span${highlight}>${t.team}</span>
+        <span${highlight}>${t.team}</span>${clinchMarker(t.adjusted?.clinch_flags, 'nfl')}
       </div>
     </td>`;
 }
@@ -701,7 +701,7 @@ function renderStandings() {
   const metricKey = RANK_METRIC_BY_VIEW[view];
 
   if (view === 'league') {
-    groupsContainer.innerHTML = groupTableHtml(latestTeams, metricKey);
+    groupsContainer.innerHTML = groupTableHtml(latestTeams, metricKey) + clinchLegend('nfl');
     return;
   }
 
@@ -716,7 +716,7 @@ function renderStandings() {
       <h3 class="text-sm font-bold uppercase tracking-widest text-gray-400 mb-2">${key}</h3>
       ${groupTableHtml(groups[key], metricKey)}
     </div>
-  `).join('');
+  `).join('') + clinchLegend('nfl');
 }
 
 function setView(newView) {

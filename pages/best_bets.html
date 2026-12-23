@@ -373,11 +373,13 @@
             </div>
           </div>
 
-          <!-- Recent: the tracked bets Live showed, once settled, from games in the last week -->
+          <!-- Recent: the tracked bets Live showed, once settled, from games in the last 30 days -->
           <div id="recent-view" class="hidden">
             <div id="recent-summary" class="mb-4"></div>
             <div id="recent-unlisted" class="hidden -mt-2 mb-3 text-[11px] text-gray-500"></div>
-            <div class="overflow-x-auto -mx-1">
+            <!-- Last 30 days: each market's totals instead of the bets -->
+            <div id="recent-markets" class="hidden overflow-x-auto -mx-1"></div>
+            <div id="recent-list" class="overflow-x-auto -mx-1">
               <table class="w-full text-sm sm:min-w-[40rem]">
                 <thead>
                   <tr class="text-xs text-gray-500 uppercase tracking-wider">

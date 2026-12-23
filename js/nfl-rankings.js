@@ -1,6 +1,6 @@
 // nfl-rankings.js — drives nfl/pages/rankings.html
 import { apiUrl } from './api-config.js';
-import { rankChangeBadge, probColor, deltaBadge } from './rankings-shared.js';
+import { rankChangeBadge, probColor, deltaBadge, clinchMarker, clinchLegend } from './rankings-shared.js';
 import { nflLogoUrl } from './nfl-logos.js';
 import { seedNflConference } from './nfl-seeding.js';
 import { drawLeagueWheel, drawConferenceWheel, drawSuperBowlWheel, updateScatter } from './nfl-charts.js';
@@ -99,7 +99,7 @@ function rowHtml(r) {
           <img src="${nflLogoUrl(r.team)}"
                alt="${r.team}" class="w-6 h-6 object-contain shrink-0"
                onerror="this.style.display='none'">
-          <span>${r.team}</span>
+          <span>${r.team}</span>${clinchMarker(r.clinch_flags, 'nfl')}
         </div>
       </td>
       <td class="text-center font-mono leading-tight">
@@ -125,7 +125,7 @@ function tableHtml(rows) {
 
 function render() {
   if (view === 'league') {
-    groupsContainer.innerHTML = `<div class="overflow-x-auto">${tableHtml(currentRankings)}</div>`;
+    groupsContainer.innerHTML = `<div class="overflow-x-auto">${tableHtml(currentRankings)}</div>` + clinchLegend('nfl');
     return;
   }
 
@@ -140,7 +140,7 @@ function render() {
       <h3 class="text-sm font-bold uppercase tracking-widest text-gray-400 mb-2">${key}</h3>
       <div class="overflow-x-auto">${tableHtml(groups[key])}</div>
     </div>
-  `).join('');
+  `).join('') + clinchLegend('nfl');
 }
 
 function setView(newView) {
@@ -247,7 +247,7 @@ async function loadSeedingTable(conf, tableId) {
         <td>
           <div class="flex items-center gap-2">
             <img src="${nflLogoUrl(x.team)}" alt="${x.team}" class="w-6 h-6 object-contain shrink-0" onerror="this.style.display='none'">
-            <span>${x.team}</span>
+            <span>${x.team}</span>${clinchMarker(currentRankings.find(r => r.team === x.team)?.clinch_flags, 'nfl')}
           </div>
         </td>
         <td class="text-center font-mono">${record}</td>

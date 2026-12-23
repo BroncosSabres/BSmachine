@@ -14,7 +14,7 @@
 // each row showing the actual projected points total so the ranking is
 // legible instead of implied by row order alone.
 import { apiUrl } from './api-config.js';
-import { probColor } from './rankings-shared.js';
+import { probColor, clinchMarker, clinchLegend } from './rankings-shared.js';
 import { nhlLogoUrl } from './nhl-logos.js';
 import { drawLeagueWheel, drawConferenceWheel, drawStanleyCupWheel, updateScatter } from './nhl-charts.js';
 
@@ -82,7 +82,7 @@ function rowHtml(r, rank) {
           <img src="${nhlLogoUrl(r.team)}"
                alt="${r.team}" class="w-6 h-6 object-contain shrink-0"
                onerror="this.style.display='none'">
-          <span>${r.team}</span>
+          <span>${r.team}</span>${clinchMarker(r.clinch_flags, 'nhl')}
         </div>
       </td>
       <td class="text-center font-mono leading-tight">
@@ -108,7 +108,7 @@ function tableHtml(rows) {
 
 function render() {
   if (view === 'league') {
-    groupsContainer.innerHTML = `<div class="overflow-x-auto">${tableHtml(currentRankings)}</div>`;
+    groupsContainer.innerHTML = `<div class="overflow-x-auto">${tableHtml(currentRankings)}</div>` + clinchLegend('nhl');
     return;
   }
 
@@ -123,7 +123,7 @@ function render() {
       <h3 class="text-sm font-bold uppercase tracking-widest text-gray-400 mb-2">${key}</h3>
       <div class="overflow-x-auto">${tableHtml(groups[key])}</div>
     </div>
-  `).join('');
+  `).join('') + clinchLegend('nhl');
 }
 
 function setView(newView) {
@@ -240,7 +240,7 @@ function seedRowHtml(t, rank) {
       <td>
         <div class="flex items-center gap-2">
           <img src="${nhlLogoUrl(t.team)}" alt="${t.team}" class="w-6 h-6 object-contain shrink-0" onerror="this.style.display='none'">
-          <span>${t.team}</span>
+          <span>${t.team}</span>${clinchMarker(currentRankings.find(r => r.team === t.team)?.clinch_flags, 'nhl')}
         </div>
       </td>
       <td class="text-center font-mono">${pointsStr(t)}</td>
